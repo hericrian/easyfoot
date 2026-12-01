@@ -8,21 +8,21 @@ import { IconDownload, IconTrophy } from "../components/icons";
 import { GroupPanel } from "../components/GroupPanel";
 import { PlayerSheet } from "../components/PlayerSheet";
 import { nameKey, todayISO } from "../lib/util";
-import { groupBySlot } from "../lib/slots";
-import { addSharedAlias, aliasMap, fetchShared, hasUnsyncedGames, removeSharedAlias, type GroupInfo, type SharedData } from "../lib/cloud";
+import { addSharedAlias, aliasMap, fetchShared, groupOf, groupOrder, hasUnsyncedGames, removeSharedAlias, type GroupInfo, type SharedData } from "../lib/cloud";
 import type { Match } from "../types";
 
 type Sort = "pct" | "wins" | "goals" | "assists" | "games";
-type Source = "online" | "local";
-
 const chipStyle = { display: "inline-flex", alignItems: "center", textDecoration: "none" } as const;
 
+/**
+ * Ranking geral: jogos publicados por todo mundo (D1) + jogos deste aparelho que ainda não
+ * foram publicados, sem contar o mesmo jogo duas vezes. Sem internet, mostra os jogos locais.
+ */
 export function Ranking({ slot }: { slot?: string }) {
   const { db, setDb, updatePrefs, toast } = useStore();
   const { account, openAccount } = useAccount();
   const prefs = prefsOf(db);
   const [sort, setSort] = useState<Sort>("pct");
-  const [source, setSource] = useState<Source>("online");
   const [period, setPeriod] = useState<Period>("all");
   const [shared, setShared] = useState<SharedData | null>(null);
   const [sharedError, setSharedError] = useState(false);
@@ -31,11 +31,9 @@ export function Ranking({ slot }: { slot?: string }) {
   const [role, setRole] = useState<GroupInfo["role"]>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const selected = slot ? decodeURIComponent(slot) : null;
-  const online = source === "online" && !sharedError;
 
   // Ranking compartilhado (banco D1): só o grupo e o período escolhidos vêm do servidor
   useEffect(() => {
-    if (source !== "online") return;
     let alive = true;
     fetchShared(selected ?? undefined, periodRange(period))
       .then((d) => {
@@ -47,58 +45,76 @@ export function Ranking({ slot }: { slot?: string }) {
     return () => {
       alive = false;
     };
-  }, [source, selected, period, reload]);
+  }, [selected, period, reload]);
 
   useEffect(() => setRole(null), [selected]);
   const onRole = useCallback((r: GroupInfo["role"]) => setRole(r), []);
 
   // Mantém o horário escolhido visível na fileira de chips
   useEffect(() => {
-    document.querySelector('.slot-chips [aria-checked="true"]')?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
-  }, [selected, shared, source]);
+    document.querySelector('.slot-chips [aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }, [selected, shared]);
 
-  // Local: horários fixos deste aparelho
-  const slots = useMemo(() => groupBySlot(db.matches.filter((m) => m.games.length > 0)), [db.matches]);
-  const localCurrent = slots.find((s) => s.key === selected) ?? null;
-  const onlineCurrent = shared?.groups.find((g) => g.key === selected) ?? null;
+  // Jogos deste aparelho, já com o grupo (horário + local) de cada partida
+  const localGames = useMemo(
+    () =>
+      filterByPeriod(db.matches, period).flatMap((m) => {
+        const g = groupOf(m);
+        return g ? m.games.map((game) => ({ ...game, grp: g.key, grpLabel: g.label, playedAt: game.createdAt })) : [];
+      }),
+    [db.matches, period],
+  );
 
-  const aliases = useMemo(() => (online ? aliasMap(shared?.aliases ?? [], onlineCurrent?.key) : prefs.aliases), [online, shared, onlineCurrent, prefs.aliases]);
+  // Chips: grupos do servidor + grupos que por enquanto só existem neste aparelho
+  const groups = useMemo(() => {
+    const map = new Map<string, { key: string; label: string; count: number }>();
+    for (const g of shared?.groups ?? []) map.set(g.key, { ...g });
+    const sharedIds = new Set((shared?.games ?? []).map((g) => g.id));
+    for (const g of localGames) {
+      if (sharedIds.has(g.id)) continue;
+      const cur = map.get(g.grp) ?? { key: g.grp, label: g.grpLabel, count: 0 };
+      cur.count++;
+      map.set(g.grp, cur);
+    }
+    return [...map.values()].sort((a, b) => groupOrder(a.key) - groupOrder(b.key));
+  }, [shared, localGames]);
+  const current = groups.find((g) => g.key === selected) ?? null;
+
+  // Apelidos: os do grupo (servidor) + os deste aparelho
+  const aliases = useMemo(() => ({ ...aliasMap(shared?.aliases ?? [], current?.key), ...prefs.aliases }), [shared, current, prefs.aliases]);
 
   const scope: Match[] = useMemo(() => {
-    if (online) {
-      const games = (shared?.games ?? []).filter((g) => !onlineCurrent || g.grp === onlineCurrent.key);
-      return [{ id: "shared", title: "", location: "", date: "", time: "", createdAt: 0, entries: [], teams: [], games }];
-    }
-    return filterByPeriod(localCurrent ? localCurrent.matches : db.matches, period);
-  }, [online, shared, onlineCurrent, localCurrent, db.matches, period]);
+    const online = (shared?.games ?? []).filter((g) => !current || g.grp === current.key);
+    const ids = new Set(online.map((g) => g.id));
+    const local = localGames.filter((g) => !ids.has(g.id) && (!current || g.grp === current.key));
+    const games = [...online, ...local];
+    return [{ id: "geral", title: "", location: "", date: "", time: "", createdAt: 0, entries: [], teams: [], games }];
+  }, [shared, current, localGames]);
 
-  const periods = useMemo(() => {
-    const times = online ? (shared?.games ?? []).map((g) => g.playedAt) : db.matches.flatMap((m) => m.games.map((g) => g.createdAt));
-    return periodOptions(times);
-  }, [online, shared, db.matches]);
+  const periods = useMemo(
+    () => periodOptions([...(shared?.games ?? []).map((g) => g.playedAt), ...db.matches.flatMap((m) => m.games.map((g) => g.createdAt))]),
+    [shared, db.matches],
+  );
 
   const base = useMemo(() => computeRanking(scope, aliases), [scope, aliases]);
   const rows = useMemo(() => (sort === "pct" ? base : [...base].sort((a, b) => b[sort] - a[sort] || b.pct - a.pct || a.name.localeCompare(b.name))), [base, sort]);
   const top = useMemo(() => highlights(base), [base]);
 
   const totalGames = scope.reduce((n, m) => n + m.games.length, 0);
-  const where = online ? (onlineCurrent ? onlineCurrent.label : "Todas as peladas") : localCurrent ? localCurrent.label : "Partidas deste aparelho";
+  const where = current ? current.label : "Ranking geral";
   const label = period === "all" ? where : `${where} · ${periodLabel(period)}`;
   const unsynced = !account && hasUnsyncedGames(db.matches);
+  const serverGroup = !!current && !!shared?.groups.some((g) => g.key === current.key);
 
-  const canMerge = online ? !!onlineCurrent && !!role : true;
-  const mergeHint = online
-    ? !onlineCurrent
-      ? "Escolha um horário acima para juntar nomes no ranking dele."
-      : account
-        ? "Só quem é do grupo deste horário pode juntar nomes."
-        : "Entre com Google e use o código do grupo para juntar nomes."
-    : "";
+  // Juntar nomes: no grupo (servidor) para quem é membro; senão vale só neste aparelho
+  const canMerge = true;
+  const mergeHint = "";
+  const sharedMerge = serverGroup && !!role;
 
   const merge = async (aliasName: string, targetName: string) => {
-    if (online && onlineCurrent) {
+    if (sharedMerge && current) {
       try {
-        await addSharedAlias(onlineCurrent.key, aliasName, targetName);
+        await addSharedAlias(current.key, aliasName, targetName);
         setReload((n) => n + 1);
         toast(`${aliasName} agora conta como ${targetName}.`);
       } catch (err) {
@@ -117,13 +133,13 @@ export function Ranking({ slot }: { slot?: string }) {
       next[a] = targetName;
       return { ...p, aliases: next };
     });
-    toast(`${aliasName} agora conta como ${targetName}.`);
+    toast(`${aliasName} agora conta como ${targetName} (neste aparelho).`);
   };
 
   const unmerge = async (aliasKey: string) => {
-    if (online && onlineCurrent) {
+    if (sharedMerge && current) {
       try {
-        await removeSharedAlias(onlineCurrent.key, aliasKey);
+        await removeSharedAlias(current.key, aliasKey);
         setReload((n) => n + 1);
       } catch (err) {
         toast((err as Error).message);
@@ -195,53 +211,29 @@ export function Ranking({ slot }: { slot?: string }) {
         </span>
       </div>
 
-      <div className="segmented" role="tablist" aria-label="Origem do ranking">
-        <button type="button" role="tab" aria-selected={online} onClick={() => setSource("online")} disabled={sharedError}>
-          Online · todos
-        </button>
-        <button type="button" role="tab" aria-selected={!online} onClick={() => setSource("local")}>
-          Neste aparelho
-        </button>
-      </div>
-      {sharedError && <p className="hint warn">Sem conexão com o ranking online agora. Mostrando os jogos deste aparelho.</p>}
-      {shared?.truncated && online && <p className="hint">Muitos jogos neste período: mostrando os mais recentes. Escolha um horário ou uma temporada para ver tudo.</p>}
+      {sharedError && <p className="hint warn">Sem conexão com o ranking online agora. Mostrando só os jogos deste aparelho.</p>}
+      {shared?.truncated && <p className="hint">Muitos jogos neste período: mostrando os mais recentes. Escolha um horário ou uma temporada para ver tudo.</p>}
       {unsynced && (
         <div className="sync-hint">
-          <span>Seus jogos ainda estão só neste aparelho. Entre com Google para eles entrarem no ranking online.</span>
+          <span>Alguns jogos seus ainda não foram publicados: aparecem no ranking só para você. Entre com Google para todo mundo ver.</span>
           <button type="button" className="btn sm primary" onClick={openAccount}>
             Entrar
           </button>
         </div>
       )}
 
-      {online ? (
-        (shared?.groups.length ?? 0) > 0 && (
-          <nav className="slot-chips" aria-label="Ranking por horário">
-            <a className="chip-btn" role="radio" aria-checked={!onlineCurrent} href="#/ranking" style={chipStyle}>
-              Geral
+      {groups.length > 0 && (
+        <nav className="slot-chips" aria-label="Ranking por horário">
+          <a className="chip-btn" aria-current={!current ? "page" : undefined} href="#/ranking" style={chipStyle}>
+            Geral
+          </a>
+          {groups.map((g) => (
+            <a key={g.key} className="chip-btn" aria-current={current?.key === g.key ? "page" : undefined} href={`#/ranking/${encodeURIComponent(g.key)}`} style={chipStyle}>
+              {g.label}
+              <small>{g.count}</small>
             </a>
-            {shared!.groups.map((g) => (
-              <a key={g.key} className="chip-btn" role="radio" aria-checked={onlineCurrent?.key === g.key} href={`#/ranking/${encodeURIComponent(g.key)}`} style={chipStyle}>
-                {g.label}
-                <small>{g.count}</small>
-              </a>
-            ))}
-          </nav>
-        )
-      ) : (
-        slots.length > 0 && (
-          <nav className="slot-chips" aria-label="Ranking por horário">
-            <a className="chip-btn" role="radio" aria-checked={!localCurrent} href="#/ranking" style={chipStyle}>
-              Geral
-            </a>
-            {slots.map((s) => (
-              <a key={s.key} className="chip-btn" role="radio" aria-checked={localCurrent?.key === s.key} href={`#/ranking/${s.key}`} style={chipStyle}>
-                {s.short}
-                <small>{s.matches.length}</small>
-              </a>
-            ))}
-          </nav>
-        )
+          ))}
+        </nav>
       )}
 
       <label className="period-select">
@@ -255,12 +247,12 @@ export function Ranking({ slot }: { slot?: string }) {
         </select>
       </label>
 
-      {online && onlineCurrent && <GroupPanel grp={onlineCurrent.key} onRole={onRole} />}
+      {serverGroup && current && <GroupPanel grp={current.key} onRole={onRole} />}
 
       {rows.length === 0 ? (
         <Empty icon={<IconTrophy size={40} />} title="Ranking vazio">
           <p className="muted">
-            {online && !shared ? "Carregando o ranking online…" : period !== "all" ? "Nenhum jogo nesta temporada." : "Registre o resultado de um jogo e o ranking aparece aqui."}
+            {!shared && !sharedError ? "Carregando o ranking…" : period !== "all" ? "Nenhum jogo nesta temporada." : "Registre o resultado de um jogo e o ranking aparece aqui."}
           </p>
           <a className="btn primary" href="#/nova">
             Criar partida
@@ -279,7 +271,7 @@ export function Ranking({ slot }: { slot?: string }) {
               ))}
             </div>
           )}
-          <div className="segmented" role="tablist" aria-label="Ordenar por">
+          <div className="segmented" role="group" aria-label="Ordenar por">
             {(
               [
                 ["pct", "Aprov."],
@@ -289,7 +281,7 @@ export function Ranking({ slot }: { slot?: string }) {
                 ["games", "Jogos"],
               ] as [Sort, string][]
             ).map(([k, text]) => (
-              <button key={k} type="button" role="tab" aria-selected={sort === k} onClick={() => setSort(k)}>
+              <button key={k} type="button" aria-pressed={sort === k} onClick={() => setSort(k)}>
                 {text}
               </button>
             ))}

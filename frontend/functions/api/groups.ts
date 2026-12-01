@@ -9,7 +9,7 @@
  */
 import { json, originAllowed, type Ctx } from "../../server/env";
 import { userFromRequest } from "../../server/firebaseToken";
-import { randomCode, readJson, roleIn, str } from "../../server/util";
+import { ipKey, randomCode, rateLimit, readJson, roleIn, str } from "../../server/util";
 
 type GroupRow = { grp: string; label: string; owner_uid: string; code: string };
 
@@ -67,6 +67,10 @@ export async function onRequestPost({ request, env }: Ctx): Promise<Response> {
   if (action === "join") {
     const code = str(body.code, 12).toUpperCase().replace(/[^A-Z0-9]/g, "");
     if (code.length < 4) return json({ error: "Código inválido." }, 400);
+    // Contra tentativa e erro: até 10 tentativas por hora por conta e 30 por rede
+    const okUser = await rateLimit(env.DB, `join:u:${user.uid}`, 10, 3_600_000);
+    const okIp = okUser && (await rateLimit(env.DB, `join:ip:${await ipKey(request, env.REVIEWS_SALT)}`, 30, 3_600_000));
+    if (!okUser || !okIp) return json({ error: "Muitas tentativas. Tente de novo daqui a uma hora." }, 429);
     const g = await env.DB.prepare("SELECT grp, label FROM groups WHERE code = ?").bind(code).first<{ grp: string; label: string }>();
     if (!g) return json({ error: "Código não encontrado. Confira com o organizador." }, 404);
     await env.DB.prepare("INSERT INTO group_members (grp, uid, name, joined_at) VALUES (?, ?, ?, ?) ON CONFLICT(grp, uid) DO UPDATE SET name = excluded.name")

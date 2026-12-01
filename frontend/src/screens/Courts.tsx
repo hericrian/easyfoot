@@ -2,14 +2,10 @@ import { useState, type FormEvent } from "react";
 import { useStore } from "../app/store";
 import type { Court } from "../types";
 import { prefsOf } from "../lib/store";
-import { brl, parseMoney } from "../lib/payments";
+import { brl, mapsUrl, parseMoney } from "../lib/payments";
 import { uid } from "../lib/util";
 import { Empty, Sheet } from "../components/ui";
 import { IconChevronRight, IconPin, IconPlus } from "../components/icons";
-
-export function mapsUrl(address: string): string {
-  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
-}
 
 type Draft = { id: string; name: string; address: string; price: string; pix: string };
 

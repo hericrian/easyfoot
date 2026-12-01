@@ -1,7 +1,7 @@
 // Service worker do EasyFoot: app shell offline.
 // Navegação: rede primeiro (sempre pega a versão nova), cache como fallback.
 // Assets do mesmo domínio: cache primeiro (arquivos do build têm hash no nome).
-const CACHE = "easyfoot-v4";
+const CACHE = "easyfoot-v5";
 // Saída do Vite: /assets/nome-HASH.js|css — conteúdo imutável, pode vir do cache.
 const HASHED = /^\/assets\/.+-[A-Za-z0-9_-]{8}\.(?:js|css)$/;
 const SHELL = ["/", "/manifest.webmanifest", "/assets/easyfoot-logo.svg", "/assets/easyfoot-logo-inline.svg", "/icons/icon-192.png"];
@@ -32,7 +32,8 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(req)
         .then((res) => {
-          if (res.ok && !res.redirected) {
+          // Só a página inicial vira o "app shell" offline (o /p/<id> tem meta tags próprias)
+          if (res.ok && !res.redirected && url.pathname === "/") {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put("/", copy));
           }
@@ -43,8 +44,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // Nunca guarda uma página HTML no lugar de um arquivo (ex.: arquivo de um deploy antigo)
+  const cacheable = (res) => res.ok && res.type === "basic" && !(res.headers.get("content-type") || "").includes("text/html");
   const put = (res) => {
-    if (res.ok && res.type === "basic") {
+    if (cacheable(res)) {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(req, copy));
     }
@@ -63,7 +66,7 @@ self.addEventListener("fetch", (event) => {
       (hit) =>
         hit ||
         fetch(req).then((res) => {
-          if (res.ok && res.type === "basic") {
+          if (cacheable(res)) {
             const copy = res.clone();
             caches.open(CACHE).then((c) => c.put(req, copy));
           }

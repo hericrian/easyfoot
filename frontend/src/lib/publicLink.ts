@@ -11,7 +11,7 @@ import { SITE_URL } from "./share";
 import { nameKey, uid } from "./util";
 
 export function publicUrl(id: string): string {
-  return `${SITE_URL}/#/p/${id}`;
+  return `${SITE_URL}/p/${id}`;
 }
 
 function side(s: GameSide): PublicSide {
@@ -199,4 +199,26 @@ export async function syncPublicMatches(matches: Match[], courts: Court[]): Prom
 
 export function forgetPublished(id: string) {
   published.delete(id);
+}
+
+// ---------- Sorteio ao vivo ----------
+
+/** Agenda (ou faz "agora") o sorteio ao vivo pelo link. `revealAt` no relógio do servidor. */
+export async function scheduleLiveDraw(
+  matchId: string,
+  revealAt: number,
+  teamCount: number,
+  scores: Record<string, number> | null,
+): Promise<{ revealAt: number; offset: number }> {
+  const sentAt = Date.now();
+  const res = await api("/api/draws", { method: "POST", body: JSON.stringify({ matchId, revealAt, teamCount, scores }) });
+  if (!res) throw new Error("Entre com sua conta Google para sortear ao vivo.");
+  const data = (await res.json().catch(() => ({}))) as { revealAt?: number; serverNow?: number; error?: string };
+  if (!res.ok || !data.revealAt) throw new Error(data.error || "Não foi possível agendar o sorteio.");
+  const offset = data.serverNow ? data.serverNow - Math.round((sentAt + Date.now()) / 2) : 0;
+  return { revealAt: data.revealAt, offset };
+}
+
+export async function cancelLiveDraw(matchId: string): Promise<void> {
+  await api(`/api/draws?matchId=${encodeURIComponent(matchId)}`, { method: "DELETE" });
 }

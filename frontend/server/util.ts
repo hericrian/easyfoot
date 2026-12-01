@@ -51,3 +51,22 @@ export async function roleIn(db: D1, grp: string, uid: string): Promise<Role> {
   if (row.owner === uid) return "owner";
   return row.member ? "member" : null;
 }
+
+/**
+ * Limite simples por chave numa janela de tempo. Registra a tentativa e diz se ainda está
+ * dentro do limite. Limpa registros velhos da mesma chave.
+ */
+export async function rateLimit(db: D1, key: string, max: number, windowMs: number): Promise<boolean> {
+  const now = Date.now();
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM rate_hits WHERE key = ? AND at > ?").bind(key, now - windowMs).first<{ n: number }>();
+  if ((row?.n ?? 0) >= max) return false;
+  await db.batch([
+    db.prepare("DELETE FROM rate_hits WHERE key = ? AND at <= ?").bind(key, now - windowMs),
+    db.prepare("INSERT INTO rate_hits (key, at) VALUES (?, ?)").bind(key, now),
+  ]);
+  return true;
+}
+
+export async function ipKey(req: Request, salt = "easyfoot"): Promise<string> {
+  return sha256(`${salt}:${req.headers.get("cf-connecting-ip") || "local"}`);
+}

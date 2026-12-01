@@ -93,6 +93,21 @@ export type Match = {
   rsvp?: { open: boolean; max: number };
   /** Última alteração (ms), usada na sincronização entre aparelhos. */
   updatedAt?: number;
+  /** Sorteios feitos nesta partida (o último é o "sorteio do dia"). */
+  draws?: DrawRecord[];
+  /** Sorteio ao vivo agendado pelo link público (resultado sai só na hora). */
+  scheduledDraw?: { revealAt: number; teamCount: number } | null;
+};
+
+/** Registro de um sorteio: quando foi, a lista completa e os times que saíram. */
+export type DrawRecord = {
+  id: string;
+  /** Hora em que o sorteio aconteceu (início da animação). */
+  at: number;
+  /** "agora" no aparelho, ou ao vivo pelo link (agendado ou na hora). */
+  mode: "local" | "live";
+  teams: { name: string; color: string; players: { name: string; gk: boolean }[] }[];
+  list: { name: string; gk: boolean; reserve: boolean }[];
 };
 
 export type Court = {

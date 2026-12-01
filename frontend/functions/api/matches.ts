@@ -8,6 +8,7 @@ import { json, originAllowed, type Ctx } from "../../server/env";
 import { userFromRequest } from "../../server/firebaseToken";
 import { color, int, readJson, str } from "../../server/util";
 import type { PublicMatch, PublicSide, Rsvp } from "../../src/lib/publicTypes";
+import { publicDraw } from "../../server/draws";
 
 const ID = /^[A-Za-z0-9-]{8,80}$/;
 
@@ -74,9 +75,12 @@ export async function onRequestGet({ request, env }: Ctx): Promise<Response> {
     gk: number;
     created_at: number;
   }>();
+  const match = JSON.parse(row.data) as PublicMatch;
+  const draw = await publicDraw(env.DB, id, match, row.max_players);
   return json(
     {
-      match: JSON.parse(row.data),
+      match,
+      draw,
       rsvps: rsvps.results.map((r): Rsvp => ({ id: r.id, name: r.name, gk: !!r.gk, createdAt: r.created_at })),
       rsvpOpen: !!row.rsvp_open,
       maxPlayers: row.max_players,
@@ -121,6 +125,7 @@ export async function onRequestDelete({ request, env }: Ctx): Promise<Response> 
   if (owner.uid !== user.uid) return json({ error: "Esta partida pertence a outra conta." }, 403);
   await env.DB.batch([
     env.DB.prepare("DELETE FROM rsvps WHERE match_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM public_draws WHERE match_id = ?").bind(id),
     env.DB.prepare("DELETE FROM public_matches WHERE id = ?").bind(id),
   ]);
   return json({ ok: true });

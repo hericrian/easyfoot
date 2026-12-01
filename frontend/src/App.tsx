@@ -1,12 +1,18 @@
-import { Component, type ReactNode } from "react";
+import { Component, Suspense, lazy, type ReactNode } from "react";
+import { reportError } from "./lib/errors";
+import { Loading } from "./components/ui";
+import { Footer } from "./components/Footer";
 import { StoreProvider, useRoute, useStore } from "./app/store";
 import { Home } from "./screens/Home";
 import { NewMatch } from "./screens/NewMatch";
 import { MatchScreen } from "./screens/MatchScreen";
-import { Ranking } from "./screens/Ranking";
-import { Community } from "./screens/Community";
-import { Courts } from "./screens/Courts";
-import { PublicMatch } from "./screens/PublicMatch";
+// Telas fora do fluxo principal: carregadas só quando abertas (primeira abertura mais leve)
+const Ranking = lazy(() => import("./screens/Ranking").then((m) => ({ default: m.Ranking })));
+const Community = lazy(() => import("./screens/Community").then((m) => ({ default: m.Community })));
+const Courts = lazy(() => import("./screens/Courts").then((m) => ({ default: m.Courts })));
+const Privacy = lazy(() => import("./screens/Privacy").then((m) => ({ default: m.Privacy })));
+const PublicMatch = lazy(() => import("./screens/PublicMatch").then((m) => ({ default: m.PublicMatch })));
+
 import { InstallApp } from "./components/InstallApp";
 import { AccountButton, AccountProvider } from "./app/account";
 import { IconHome, IconPlusCircle, IconStar, IconTrophy } from "./components/icons";
@@ -18,6 +24,7 @@ class ErrorBoundary extends Component<{ children: ReactNode }, { error: boolean 
   }
   componentDidCatch(err: unknown) {
     console.error(err);
+    reportError(err, "render");
   }
   render() {
     if (this.state.error) {
@@ -43,6 +50,7 @@ function Screen() {
   if (page === "ranking") return <Ranking slot={id} />;
   if (page === "avaliacoes") return <Community focus={id} />;
   if (page === "quadras") return <Courts />;
+  if (page === "privacidade") return <Privacy />;
   if (page === "p" && id) return <PublicMatch key={id} id={id} />;
   if (page === "partida" && id) return <MatchScreen key={id} id={id} tab={tab} />;
   return <Home />;
@@ -97,7 +105,10 @@ export function App() {
         <ErrorBoundary>
           <TopBar />
           <main className="app">
-            <Screen />
+            <Suspense fallback={<Loading />}>
+              <Screen />
+            </Suspense>
+            <Footer />
           </main>
           <Nav />
         </ErrorBoundary>
