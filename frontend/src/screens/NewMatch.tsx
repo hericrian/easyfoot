@@ -4,6 +4,10 @@ import type { Match } from "../types";
 import { todayISO, uid } from "../lib/util";
 import { addMinutes, slotOf } from "../lib/slots";
 import { scheduleMatchReminders } from "../lib/push";
+import { prefsOf } from "../lib/store";
+import { brl } from "../lib/payments";
+
+export type MatchInfo = Pick<Match, "title" | "location" | "date" | "time" | "endTime" | "courtId" | "price">;
 
 function minutesBetween(a: string, b: string): number {
   const [ah, am] = a.split(":").map(Number);
@@ -12,16 +16,37 @@ function minutesBetween(a: string, b: string): number {
   return d || 60;
 }
 
-export function MatchInfoFields({
-  value,
-  onChange,
-}: {
-  value: Pick<Match, "title" | "location" | "date" | "time" | "endTime">;
-  onChange: (v: Pick<Match, "title" | "location" | "date" | "time" | "endTime">) => void;
-}) {
+export function MatchInfoFields({ value, onChange }: { value: MatchInfo; onChange: (v: MatchInfo) => void }) {
+  const { db } = useStore();
+  const courts = prefsOf(db).courts;
   const slot = slotOf(value);
   return (
     <div className="form-grid">
+      {courts.length > 0 && (
+        <div className="field span-2">
+          <span>Quadra</span>
+          <div className="chips" role="radiogroup" aria-label="Quadra salva">
+            {courts.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                className="chip-btn"
+                role="radio"
+                aria-checked={value.courtId === c.id}
+                onClick={() =>
+                  onChange(
+                    value.courtId === c.id
+                      ? { ...value, courtId: undefined }
+                      : { ...value, courtId: c.id, location: c.name, price: c.price ?? value.price },
+                  )
+                }
+              >
+                {c.name}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <label className="field span-2">
         <span>Nome</span>
         <input value={value.title} maxLength={60} onChange={(e) => onChange({ ...value, title: e.target.value })} placeholder="Pelada de quinta" />
@@ -31,8 +56,20 @@ export function MatchInfoFields({
         <input
           value={value.location}
           maxLength={80}
-          onChange={(e) => onChange({ ...value, location: e.target.value })}
+          onChange={(e) => onChange({ ...value, location: e.target.value, courtId: courts.some((c) => c.id === value.courtId && c.name === e.target.value) ? value.courtId : undefined })}
           placeholder="Arena Society, quadra 2"
+        />
+      </label>
+      <label className="field span-2">
+        <span>Valor do horário (R$, opcional)</span>
+        <input
+          type="number"
+          inputMode="decimal"
+          min={0}
+          step="0.01"
+          value={value.price ?? ""}
+          onChange={(e) => onChange({ ...value, price: Number(e.target.value) > 0 ? Math.round(Number(e.target.value) * 100) / 100 : undefined })}
+          placeholder="200,00"
         />
       </label>
       <label className="field span-2">
@@ -61,13 +98,14 @@ export function MatchInfoFields({
           Ranking do horário: <strong>{slot.label}</strong>. Partidas no mesmo dia da semana e horário somam no mesmo ranking.
         </p>
       )}
+      {!!value.price && <p className="footnote span-2">O valor ({brl(value.price)}) é dividido entre os confirmados na aba Lista.</p>}
     </div>
   );
 }
 
 export function NewMatch() {
   const { setDb } = useStore();
-  const [info, setInfo] = useState<Pick<Match, "title" | "location" | "date" | "time" | "endTime">>({ title: "Pelada", location: "", date: todayISO(), time: "20:00", endTime: "21:00" });
+  const [info, setInfo] = useState<MatchInfo>({ title: "Pelada", location: "", date: todayISO(), time: "20:00", endTime: "21:00" });
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -77,6 +115,7 @@ export function NewMatch() {
       title: info.title.trim() || "Pelada",
       location: info.location.trim(),
       createdAt: Date.now(),
+      updatedAt: Date.now(),
       entries: [],
       teams: [],
       games: [],
@@ -89,7 +128,9 @@ export function NewMatch() {
   return (
     <section className="panel narrow">
       <h1>Nova partida</h1>
-      <p className="muted">Só o básico. Dá pra mudar depois.</p>
+      <p className="muted">
+        Só o básico. Dá pra mudar depois. <a href="#/quadras">Gerenciar quadras</a>
+      </p>
       <form onSubmit={submit}>
         <MatchInfoFields value={info} onChange={setInfo} />
         <button type="submit" className="btn primary lg block">

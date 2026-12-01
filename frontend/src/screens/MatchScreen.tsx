@@ -1,12 +1,19 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { go, useStore } from "../app/store";
 import { Empty, Sheet } from "../components/ui";
-import { IconList, IconPencil, IconShirt, IconTrophy, IconWhistle } from "../components/icons";
+import { IconLink, IconList, IconPencil, IconPin, IconShirt, IconTrophy, IconWhistle } from "../components/icons";
+import { PublicLinkSheet } from "../components/PublicLinkSheet";
+import { fetchPublic, forgetPublished, mergeRsvps, unpublishMatch } from "../lib/publicLink";
+import { markDeleted } from "../lib/sync";
+import { prefsOf } from "../lib/store";
+import { plural } from "../lib/util";
+import { mapsUrl } from "./Courts";
+import type { Match } from "../types";
 import { formatDate } from "../lib/util";
 import { hourLabel } from "../lib/slots";
 import { scheduleMatchReminders, schedulePush } from "../lib/push";
 import { deleteSharedGame } from "../lib/cloud";
-import { MatchInfoFields } from "./NewMatch";
+import { MatchInfoFields, type MatchInfo } from "./NewMatch";
 import { ListTab } from "./match/ListTab";
 import { TeamsTab } from "./match/TeamsTab";
 import { GamesTab } from "./match/GamesTab";
@@ -19,11 +26,50 @@ const TABS: [string, string, ReactNode][] = [
   ["jogos", "Jogos", <IconTrophy key="j" size={18} />],
 ];
 
+/** Puxa as confirmações feitas pelo link público enquanto a partida está aberta. */
+function useRsvpPull(match: Match | undefined) {
+  const { updateMatch, toast } = useStore();
+  const ref = useRef(match);
+  ref.current = match;
+  const active = !!match?.publicLink;
+  const id = match?.id;
+  useEffect(() => {
+    if (!active || !id) return;
+    let alive = true;
+    const pull = async () => {
+      try {
+        const r = await fetchPublic(id);
+        const m = ref.current;
+        if (!alive || !m) return;
+        const merged = mergeRsvps(m, r.rsvps);
+        if (!merged.added && !merged.removed && merged.entries.every((e, i) => e.rsvpId === m.entries[i]?.rsvpId)) return;
+        updateMatch(id, (cur) => {
+          const next = mergeRsvps(cur, r.rsvps);
+          const ids = new Set(next.entries.map((e) => e.id));
+          return { ...cur, entries: next.entries, teams: cur.teams.map((t) => ({ ...t, playerIds: t.playerIds.filter((p) => ids.has(p)) })) };
+        });
+        if (merged.added) toast(`${plural(merged.added, "confirmação nova", "confirmações novas")} pelo link.`);
+        if (merged.removed) toast(`${plural(merged.removed, "pessoa cancelou", "pessoas cancelaram")} pelo link.`);
+      } catch {
+        /* offline ou link removido */
+      }
+    };
+    void pull();
+    const t = setInterval(() => document.visibilityState === "visible" && void pull(), 30_000);
+    return () => {
+      alive = false;
+      clearInterval(t);
+    };
+  }, [active, id, updateMatch, toast]);
+}
+
 export function MatchScreen({ id, tab }: { id: string; tab?: string }) {
   const { db, updateMatch, setDb, toast } = useStore();
   const match = db.matches.find((m) => m.id === id);
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<{ title: string; location: string; date: string; time: string; endTime?: string }>({ title: "", location: "", date: "", time: "" });
+  const [linkOpen, setLinkOpen] = useState(false);
+  useRsvpPull(match);
+  const [draft, setDraft] = useState<MatchInfo>({ title: "", location: "", date: "", time: "" });
 
   if (!match) {
     return (
@@ -38,6 +84,7 @@ export function MatchScreen({ id, tab }: { id: string; tab?: string }) {
     );
   }
 
+  const court = prefsOf(db).courts.find((c) => c.id === match.courtId);
   const fallback = match.live ? "ao-vivo" : "lista";
   const current = TABS.find(([k]) => k === tab)?.[0] ?? fallback;
   const counts: Record<string, number> = {
@@ -47,13 +94,18 @@ export function MatchScreen({ id, tab }: { id: string; tab?: string }) {
   };
 
   const openEdit = () => {
-    setDraft({ title: match.title, location: match.location, date: match.date, time: match.time, endTime: match.endTime ?? "" });
+    setDraft({ title: match.title, location: match.location, date: match.date, time: match.time, endTime: match.endTime ?? "", courtId: match.courtId, price: match.price });
     setEditing(true);
   };
 
   const remove = () => {
     if (!window.confirm(`Apagar "${match.title}"? Os jogos dela saem do ranking.`)) return;
     setDb((d) => ({ ...d, matches: d.matches.filter((m) => m.id !== id) }));
+    markDeleted(id);
+    if (match.publicLink) {
+      void unpublishMatch(id);
+      forgetPublished(id);
+    }
     match.games.forEach((g) => void deleteSharedGame(g.id));
     void schedulePush(`match:${id}`, []);
     toast("Partida apagada.");
@@ -67,10 +119,20 @@ export function MatchScreen({ id, tab }: { id: string; tab?: string }) {
           <p className="eyebrow">{[formatDate(match.date) + (match.time ? ` · ${hourLabel(match.time)}${match.endTime ? ` às ${hourLabel(match.endTime)}` : ""}` : ""), match.location].filter(Boolean).join(" · ") || "Sem data definida"}</p>
           <h1>{match.title || "Pelada"}</h1>
         </div>
-        <button type="button" className="icon-btn" aria-label="Editar partida" onClick={openEdit}>
-          <IconPencil size={18} />
-        </button>
+        <div className="head-actions">
+          <button type="button" className={`icon-btn${match.publicLink ? " on" : ""}`} aria-label="Link público da partida" onClick={() => setLinkOpen(true)}>
+            <IconLink size={18} />
+          </button>
+          <button type="button" className="icon-btn" aria-label="Editar partida" onClick={openEdit}>
+            <IconPencil size={18} />
+          </button>
+        </div>
       </header>
+      {court?.address && (
+        <a className="address-link" href={mapsUrl(court.address)} target="_blank" rel="noopener noreferrer">
+          <IconPin size={16} /> {court.address}
+        </a>
+      )}
 
       <nav className="segmented tabs" aria-label="Etapas da partida">
         {TABS.map(([k, label, icon]) => (
@@ -86,6 +148,8 @@ export function MatchScreen({ id, tab }: { id: string; tab?: string }) {
       {current === "times" && <TeamsTab match={match} />}
       {current === "ao-vivo" && <LiveTab match={match} />}
       {current === "jogos" && <GamesTab match={match} />}
+
+      <PublicLinkSheet match={match} open={linkOpen} onClose={() => setLinkOpen(false)} />
 
       <Sheet open={editing} onClose={() => setEditing(false)} title="Editar partida">
         <form

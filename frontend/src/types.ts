@@ -4,6 +4,10 @@ export type Entry = {
   gk: boolean;
   /** Reserva / lista de espera: não entra no sorteio. */
   reserve: boolean;
+  /** Já pagou a parte do horário. */
+  paid?: boolean;
+  /** Veio da confirmação pelo link público (id da confirmação). */
+  rsvpId?: string;
 };
 
 export type Team = {
@@ -79,6 +83,36 @@ export type Match = {
   teams: Team[];
   games: Game[];
   live?: LiveGame | null;
+  /** Quadra cadastrada usada nesta partida. */
+  courtId?: string;
+  /** Valor total do horário (R$), rateado entre os confirmados. */
+  price?: number;
+  /** Link público ativo (times, placar ao vivo e resultados para quem tiver o link). */
+  publicLink?: boolean;
+  /** Confirmação de presença pelo link público. `max` = vagas (0 = sem limite). */
+  rsvp?: { open: boolean; max: number };
+  /** Última alteração (ms), usada na sincronização entre aparelhos. */
+  updatedAt?: number;
 };
 
-export type DB = { version: 1; matches: Match[] };
+export type Court = {
+  id: string;
+  name: string;
+  address: string;
+  /** Valor do horário (R$). */
+  price?: number;
+  /** Chave Pix para cobrar o horário. */
+  pix?: string;
+};
+
+/** Preferências que acompanham a conta: quadras, notas dos jogadores e apelidos locais. */
+export type Prefs = {
+  courts: Court[];
+  /** Nível do jogador (1 a 5) por nameKey, usado no sorteio. */
+  ratings: Record<string, number>;
+  /** Apelidos do ranking local: nameKey do nome que some → nome que fica. */
+  aliases: Record<string, string>;
+  updatedAt?: number;
+};
+
+export type DB = { version: 1; matches: Match[]; prefs?: Prefs };

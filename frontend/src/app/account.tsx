@@ -1,10 +1,14 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useStore } from "./store";
 import { Sheet } from "../components/ui";
 import { IconBell, IconCheck } from "../components/icons";
 import { friendlyAuthError, hadSession, signInWithGoogle, signOutAccount, watchAccount, type Account } from "../lib/auth";
 import { enablePush, pushState, type PushState } from "../lib/push";
+import { plural } from "../lib/util";
 import { syncGames } from "../lib/cloud";
+import { runMatchSync } from "../lib/sync";
+import { syncPublicMatches } from "../lib/publicLink";
+import { prefsOf } from "../lib/store";
 
 type Ctx = {
   account: Account | null;
@@ -20,7 +24,9 @@ const AccountCtx = createContext<Ctx | null>(null);
 const ASKED = "easyfoot:notify-asked";
 
 export function AccountProvider({ children }: { children: ReactNode }) {
-  const { toast, db } = useStore();
+  const { toast, db, setDb } = useStore();
+  const dbRef = useRef(db);
+  dbRef.current = db;
   const [account, setAccount] = useState<Account | null>(null);
   const [ready, setReady] = useState(!hadSession());
   const [sheet, setSheet] = useState(false);
@@ -70,9 +76,43 @@ export function AccountProvider({ children }: { children: ReactNode }) {
   // Ranking online: publica jogos novos/alterados de quem está logado (com pequena espera)
   useEffect(() => {
     if (!account) return;
-    const t = setTimeout(() => void syncGames(db.matches), 1500);
+    const t = setTimeout(async () => {
+      const r = await syncGames(db.matches);
+      for (const c of r.created) toast(`Você é o organizador de ${c.label}. Código do grupo: ${c.code}`);
+      for (const d of r.denied) toast(`${d.label} já tem organizador. Peça o código do grupo para publicar seus jogos.`);
+    }, 1500);
     return () => clearTimeout(t);
-  }, [account, db.matches]);
+  }, [account, db.matches, toast]);
+
+  // Links públicos: republica as partidas com link quando algo muda (placar, times, lista)
+  useEffect(() => {
+    if (!account || !db.matches.some((m) => m.publicLink)) return;
+    const t = setTimeout(() => void syncPublicMatches(db.matches, prefsOf(db).courts), 1200);
+    return () => clearTimeout(t);
+  }, [account, db]);
+
+  // Partidas e quadras sincronizadas entre os aparelhos da conta
+  const uid = account?.uid;
+  const runSync = useCallback(
+    async (force = false) => {
+      if (!uid) return;
+      const r = await runMatchSync(uid, () => dbRef.current, setDb, force);
+      if (r?.received && force) toast(`${plural(r.received, "partida sincronizada", "partidas sincronizadas")} da sua conta.`);
+    },
+    [uid, setDb, toast],
+  );
+  useEffect(() => {
+    if (!uid) return;
+    void runSync(true);
+    const onVisible = () => document.visibilityState === "visible" && void runSync(true);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [uid, runSync]);
+  useEffect(() => {
+    if (!uid) return;
+    const t = setTimeout(() => void runSync(false), 4000);
+    return () => clearTimeout(t);
+  }, [uid, db, runSync]);
 
   // Volta de um login por redirecionamento: pergunta das notificações na primeira vez
   useEffect(() => {
@@ -140,6 +180,16 @@ export function AccountProvider({ children }: { children: ReactNode }) {
                 )}
                 {push === "granted" && <IconCheck size={20} />}
               </div>
+              <div className="row-item">
+                <IconCheck size={20} />
+                <span className="grow">
+                  <strong>Partidas na nuvem</strong>
+                  <small>Suas partidas e quadras ficam salvas na conta e aparecem em todos os seus aparelhos.</small>
+                </span>
+                <button type="button" className="btn sm" onClick={() => void runSync(true)}>
+                  Sincronizar
+                </button>
+              </div>
             </div>
             <button type="button" className="btn danger-text block" onClick={() => void signOut()}>
               Sair da conta
@@ -147,7 +197,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
           </div>
         ) : (
           <div className="account-sheet">
-            <p className="muted center">Entre para avaliar o app e receber avisos da pelada.</p>
+            <p className="muted center">Entre para publicar jogos no ranking, guardar suas partidas na nuvem (em qualquer aparelho), criar o link da partida e receber avisos.</p>
             <GoogleButton busy={busy} onClick={() => void signIn()} />
           </div>
         )}

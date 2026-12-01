@@ -3,7 +3,11 @@ import { go, useStore } from "../../app/store";
 import type { Entry, Match } from "../../types";
 import { parseList } from "../../lib/parser";
 import { nameKey, plural, uid } from "../../lib/util";
-import { IconBench, IconCamera, IconGlove, IconPlus, IconShirt, IconX } from "../../components/icons";
+import { IconBench, IconCamera, IconCoin, IconGlove, IconLink, IconPlus, IconShirt, IconX } from "../../components/icons";
+import { brl, chargeText, paymentSummary } from "../../lib/payments";
+import { prefsOf } from "../../lib/store";
+import { removeRsvp } from "../../lib/publicLink";
+import { shareText, whatsappUrl } from "../../lib/share";
 
 const PLACEHOLDER = `Cole aqui a lista do grupo, por exemplo:
 
@@ -16,7 +20,9 @@ Reservas:
 1. Lucas`;
 
 export function ListTab({ match }: { match: Match }) {
-  const { updateMatch, toast } = useStore();
+  const { db, updateMatch, toast } = useStore();
+  const court = prefsOf(db).courts.find((c) => c.id === match.courtId);
+  const pay = paymentSummary(match);
   const [text, setText] = useState("");
   const [ocr, setOcr] = useState<{ p: number; label: string } | null>(null);
   const [newName, setNewName] = useState("");
@@ -95,7 +101,12 @@ export function ListTab({ match }: { match: Match }) {
   };
 
   const patch = (id: string, p: Partial<Entry>) => setEntries((list) => list.map((e) => (e.id === id ? { ...e, ...p } : e)));
-  const remove = (id: string) => setEntries((list) => list.filter((e) => e.id !== id));
+  const remove = (id: string) => {
+    const e = match.entries.find((x) => x.id === id);
+    // Quem confirmou pelo link sai também do link (senão voltaria na próxima atualização)
+    if (e?.rsvpId) void removeRsvp(e.rsvpId);
+    setEntries((list) => list.filter((x) => x.id !== id));
+  };
 
   const row = (e: Entry) => (
     <li key={e.id} className={`entry${e.gk ? " is-gk" : ""}`}>
@@ -120,6 +131,23 @@ export function ListTab({ match }: { match: Match }) {
           else if (v !== e.name) patch(e.id, { name: v });
         }}
       />
+      {e.rsvpId && (
+        <span className="rsvp-mark" title="Confirmou pelo link">
+          <IconLink size={14} />
+        </span>
+      )}
+      {pay && !e.reserve && (
+        <button
+          type="button"
+          className="toggle paid"
+          aria-pressed={!!e.paid}
+          aria-label={e.paid ? `${e.name} pagou. Tocar para desmarcar` : `Marcar que ${e.name} pagou`}
+          title="Pagou"
+          onClick={() => patch(e.id, { paid: !e.paid })}
+        >
+          <IconCoin size={19} />
+        </button>
+      )}
       <button
         type="button"
         className="toggle res"
@@ -208,6 +236,53 @@ export function ListTab({ match }: { match: Match }) {
           </>
         )}
       </div>
+
+      {pay && (
+        <div className="card">
+          <div className="section-head">
+            <h2>Pagamento</h2>
+            <span className="muted">
+              {pay.paid} de {pay.players} pagaram
+            </span>
+          </div>
+          <div className="pay-grid">
+            <div>
+              <small>Por pessoa</small>
+              <strong>{brl(pay.perPerson)}</strong>
+            </div>
+            <div>
+              <small>Arrecadado</small>
+              <strong>{brl(pay.collected)}</strong>
+            </div>
+            <div>
+              <small>Falta</small>
+              <strong className={pay.missing ? "warn-text" : "ok-text"}>{brl(pay.missing)}</strong>
+            </div>
+          </div>
+          <div className="pay-bar" aria-hidden>
+            <span style={{ transform: `scaleX(${pay.players ? pay.paid / pay.players : 0})` }} />
+          </div>
+          <div className="row wrap">
+            <button
+              type="button"
+              className="btn"
+              onClick={async () => {
+                const r = await shareText(chargeText(match, court));
+                if (r === "copied") toast("Cobrança copiada.");
+              }}
+            >
+              Cobrar no grupo
+            </button>
+            <a className="btn whatsapp" href={whatsappUrl(chargeText(match, court))} target="_blank" rel="noopener noreferrer">
+              WhatsApp
+            </a>
+          </div>
+          <p className="hint">
+            Toque na moeda ao lado do nome para marcar quem pagou. “(pago)” na lista colada já marca sozinho.
+            {court?.pix ? ` Pix da quadra: ${court.pix}` : ""}
+          </p>
+        </div>
+      )}
 
       <button type="button" className="btn primary lg block sticky-cta" disabled={active.length < 2} onClick={() => go(`/partida/${match.id}/times`)}>
         <IconShirt size={20} />

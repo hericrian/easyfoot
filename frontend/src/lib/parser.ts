@@ -1,6 +1,8 @@
 import { nameKey } from "./util";
 
-export type ParsedEntry = { name: string; gk: boolean; reserve: boolean };
+export type ParsedEntry = { name: string; gk: boolean; reserve: boolean; paid?: boolean };
+
+const PAID = /(^|[^\p{L}])(pago|paga|pix)\s*[)\]]?\s*$|💰|💵|💸/iu;
 
 type Section = "line" | "gk" | "reserve";
 
@@ -49,6 +51,7 @@ function sectionFor(word: string): Section {
 
 export function parseLine(raw: string, section: Section): ParsedEntry | null {
   let s = raw;
+  const paid = PAID.test(s.trim());
   const gk = section === "gk" || GK_EMOJI.test(s) || GK_WORD.test(stripEmoji(s)) || GK_PAREN.test(s);
   GK_PAREN.lastIndex = 0;
 
@@ -88,7 +91,7 @@ export function parseLine(raw: string, section: Section): ParsedEntry | null {
 
   if (s === s.toUpperCase() || s === s.toLowerCase()) s = titleCase(s);
 
-  return { name: s, gk, reserve: section === "reserve" };
+  return paid ? { name: s, gk, reserve: section === "reserve", paid } : { name: s, gk, reserve: section === "reserve" };
 }
 
 /**
