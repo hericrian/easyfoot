@@ -5,6 +5,8 @@ import { NewMatch } from "./screens/NewMatch";
 import { MatchScreen } from "./screens/MatchScreen";
 import { Ranking } from "./screens/Ranking";
 import { Community } from "./screens/Community";
+import { Courts } from "./screens/Courts";
+import { PublicMatch } from "./screens/PublicMatch";
 import { InstallApp } from "./components/InstallApp";
 import { AccountButton, AccountProvider } from "./app/account";
 import { IconHome, IconPlusCircle, IconStar, IconTrophy } from "./components/icons";
@@ -40,6 +42,8 @@ function Screen() {
   if (page === "nova") return <NewMatch />;
   if (page === "ranking") return <Ranking slot={id} />;
   if (page === "avaliacoes") return <Community focus={id} />;
+  if (page === "quadras") return <Courts />;
+  if (page === "p" && id) return <PublicMatch key={id} id={id} />;
   if (page === "partida" && id) return <MatchScreen key={id} id={id} tab={tab} />;
   return <Home />;
 }

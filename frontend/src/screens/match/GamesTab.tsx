@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { go, useStore } from "../../app/store";
 import type { Game, GameSide, Match } from "../../types";
 import { gameScore, sideScore } from "../../lib/ranking";
@@ -7,13 +7,45 @@ import { clock, liveScore } from "../../lib/live";
 import { gameText, shareText, whatsappUrl } from "../../lib/share";
 import { uid } from "../../lib/util";
 import { slotOf } from "../../lib/slots";
-import { deleteSharedGame, groupOf } from "../../lib/cloud";
+import { deleteSharedGame, deniedGroups, groupOf } from "../../lib/cloud";
+import { useAccount } from "../../app/account";
+import { GroupJoin } from "../../components/GroupJoin";
 import { Empty, Sheet, Stepper, Swatch } from "../../components/ui";
-import { IconChevronRight, IconPencil, IconShare, IconShirt, IconTimer, IconWhistle } from "../../components/icons";
+import { IconChevronRight, IconImage, IconPencil, IconShare, IconShirt, IconTimer, IconWhistle } from "../../components/icons";
+
+/** Este horário já tem organizador e a conta ainda não entrou no grupo? */
+function useDenied(grp: string | undefined): boolean {
+  const [denied, setDenied] = useState(() => !!grp && !!deniedGroups()[grp]);
+  useEffect(() => {
+    const on = () => setDenied(!!grp && !!deniedGroups()[grp]);
+    on();
+    window.addEventListener("easyfoot:groups", on);
+    return () => window.removeEventListener("easyfoot:groups", on);
+  }, [grp]);
+  return denied;
+}
 
 export function GamesTab({ match }: { match: Match }) {
   const { updateMatch, toast } = useStore();
   const [editing, setEditing] = useState<Game | null>(null);
+  const [cardBusy, setCardBusy] = useState<string | null>(null);
+  const { account } = useAccount();
+  const grp = groupOf(match);
+  const denied = useDenied(grp?.key) && !!account;
+
+  const shareCard = async (g: Game) => {
+    setCardBusy(g.id);
+    try {
+      const { renderGameCard, shareImage } = await import("../../lib/card");
+      const blob = await renderGameCard(match, g);
+      const r = await shareImage(blob, `easyfoot-${g.a.name}-${g.b.name}.png`.replace(/\s+/g, "-").toLowerCase());
+      if (r === "downloaded") toast("Imagem baixada.");
+    } catch {
+      toast("Não foi possível gerar a imagem.");
+    } finally {
+      setCardBusy(null);
+    }
+  };
   const isNew = editing ? !match.games.some((g) => g.id === editing.id) : false;
 
   if (match.teams.length < 2) {
@@ -123,6 +155,14 @@ export function GamesTab({ match }: { match: Match }) {
         </div>
       )}
 
+      {denied && match.games.length > 0 && (
+        <div className="card notice">
+          <strong>Estes jogos ainda não estão no ranking online</strong>
+          <p className="muted">{grp?.label} já tem um organizador. Peça o código do grupo para ele e digite aqui para publicar seus jogos.</p>
+          <GroupJoin compact />
+        </div>
+      )}
+
       {table.length > 0 && (
         <section className="group">
           <h2 className="group-title">Classificação da partida</h2>
@@ -179,6 +219,9 @@ export function GamesTab({ match }: { match: Match }) {
                       ) : null}
                     </span>
                     <div className="row">
+                      <button type="button" className="icon-btn sm" aria-label="Imagem do resultado" disabled={cardBusy === g.id} onClick={() => void shareCard(g)}>
+                        <IconImage size={17} />
+                      </button>
                       <button
                         type="button"
                         className="icon-btn sm"
@@ -256,6 +299,9 @@ export function GamesTab({ match }: { match: Match }) {
                   <a className="btn whatsapp block" href={whatsappUrl(gameText(match, editing))} target="_blank" rel="noopener noreferrer">
                     Enviar no WhatsApp
                   </a>
+                  <button type="button" className="btn block" disabled={cardBusy === editing.id} onClick={() => void shareCard(editing)}>
+                    <IconImage size={18} /> Imagem do resultado
+                  </button>
                   <button type="button" className="btn danger-text block" onClick={remove}>
                     Apagar jogo
                   </button>

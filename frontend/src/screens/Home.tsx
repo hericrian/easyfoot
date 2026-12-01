@@ -4,7 +4,7 @@ import { gameScore } from "../lib/ranking";
 import { liveScore } from "../lib/live";
 import { InstallApp } from "../components/InstallApp";
 import { AccountButton } from "../app/account";
-import { IconCamera, IconChevronRight, IconShuffle, IconStar, IconWhistle } from "../components/icons";
+import { IconCamera, IconChevronRight, IconPin, IconShuffle, IconStar, IconWhistle } from "../components/icons";
 
 export function Home() {
   const { db } = useStore();
@@ -118,6 +118,18 @@ export function Home() {
       <section className="group">
         <h2 className="group-title">EasyFoot</h2>
         <ul className="list inset">
+          <li>
+            <a className="row-item tappable" href="#/quadras">
+              <span className="step-icon">
+                <IconPin size={20} />
+              </span>
+              <span className="grow">
+                <strong>Quadras</strong>
+                <small>Endereço, valor do horário e Pix salvos para as próximas partidas.</small>
+              </span>
+              <IconChevronRight size={18} className="chev" />
+            </a>
+          </li>
           <li>
             <a className="row-item tappable" href="#/avaliacoes">
               <span className="step-icon">

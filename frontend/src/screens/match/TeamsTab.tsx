@@ -1,10 +1,10 @@
 import { useMemo, useState } from "react";
 import { go, useStore } from "../../app/store";
 import type { Entry, Match, Team } from "../../types";
-import { TEAM_COLORS, drawTeams, suggestedTeamCount } from "../../lib/draw";
-import { strengthByKey } from "../../lib/ranking";
+import { TEAM_COLORS, drawTeams, skillScores, suggestedTeamCount, type BalanceMode } from "../../lib/draw";
+import { resolvePlayer, strengthByKey } from "../../lib/ranking";
+import { prefsOf } from "../../lib/store";
 import { shareText, teamsText, whatsappUrl } from "../../lib/share";
-import { nameKey } from "../../lib/util";
 import { Empty, GkBadge, Stepper, Swatch } from "../../components/ui";
 import { IconList, IconShare, IconShuffle, IconWhistle } from "../../components/icons";
 import { Draft } from "./Draft";
@@ -12,16 +12,27 @@ import { Draft } from "./Draft";
 type Mode = "setup" | "draft" | "view";
 
 export function TeamsTab({ match }: { match: Match }) {
-  const { db, updateMatch, toast } = useStore();
+  const { db, updateMatch, updatePrefs, toast } = useStore();
+  const prefs = prefsOf(db);
   const active = match.entries.filter((e) => !e.reserve);
   const [mode, setMode] = useState<Mode>(match.teams.length ? "view" : "setup");
   const [teamCount, setTeamCount] = useState(() => (match.teams.length >= 2 ? match.teams.length : suggestedTeamCount(match.entries)));
   const [method, setMethod] = useState<"auto" | "draft">("auto");
-  const [balance, setBalance] = useState(false);
+  const [balance, setBalance] = useState<BalanceMode>("none");
+  const [showRatings, setShowRatings] = useState(false);
   const [moving, setMoving] = useState<string | null>(null);
 
-  const strength = useMemo(() => strengthByKey(db.matches), [db.matches]);
-  const known = active.filter((e) => strength.has(nameKey(e.name))).length;
+  const strength = useMemo(() => strengthByKey(db.matches, prefs.aliases), [db.matches, prefs.aliases]);
+  const keyOf = (name: string) => resolvePlayer(name, prefs.aliases).key;
+  const known = active.filter((e) => strength.has(keyOf(e.name))).length;
+  const rated = active.filter((e) => prefs.ratings[keyOf(e.name)]).length;
+  const setRating = (name: string, v: number) =>
+    updatePrefs((p) => {
+      const ratings = { ...p.ratings };
+      if (v) ratings[keyOf(name)] = v;
+      else delete ratings[keyOf(name)];
+      return { ...p, ratings };
+    });
   const byId = new Map(match.entries.map((e) => [e.id, e]));
 
   if (active.length < 2) {
@@ -42,11 +53,7 @@ export function TeamsTab({ match }: { match: Match }) {
   const setTeams = (teams: Team[]) => updateMatch(match.id, (m) => ({ ...m, teams }));
 
   const runDraw = (count: number = teamCount) => {
-    let scores: Record<string, number> | undefined;
-    if (balance) {
-      scores = {};
-      for (const e of active) scores[e.id] = strength.get(nameKey(e.name)) ?? 0.5;
-    }
+    const scores = skillScores(active, balance, strength, prefs.ratings, keyOf);
     const fresh = drawTeams(match.entries, count, scores);
     // Mantém nomes/cores que o usuário personalizou
     setTeams(fresh.map((t, i) => (match.teams[i] ? { ...t, name: match.teams[i].name, color: match.teams[i].color } : t)));
@@ -100,15 +107,50 @@ export function TeamsTab({ match }: { match: Match }) {
           {gks > 0 && gks < teamCount && <p className="hint warn">Há menos goleiros que times — algum time vai ficar sem goleiro fixo.</p>}
 
           {method === "auto" && (
-            <label className={`setting check${known ? "" : " disabled"}`}>
-              <div>
-                <strong>Equilibrar pelo ranking</strong>
-                <small className="muted">
-                  {known ? `Usa o aproveitamento de ${known} jogador(es) com histórico` : "Disponível depois de registrar jogos"}
-                </small>
+            <>
+              <div className="setting">
+                <div>
+                  <strong>Equilibrar por</strong>
+                  <small className="muted">
+                    {known} com histórico no ranking · {rated} com nível
+                  </small>
+                </div>
+                <select value={balance} onChange={(e) => setBalance(e.target.value as BalanceMode)} aria-label="Critério de equilíbrio">
+                  <option value="none">Sorteio puro</option>
+                  <option value="ranking" disabled={!known}>
+                    Ranking
+                  </option>
+                  <option value="level">Nível</option>
+                  <option value="both">Ranking + nível</option>
+                </select>
               </div>
-              <input type="checkbox" checked={balance && !!known} disabled={!known} onChange={(e) => setBalance(e.target.checked)} />
-            </label>
+              {(balance === "level" || balance === "both") && (
+                <button type="button" className="btn ghost block" onClick={() => setShowRatings((v) => !v)}>
+                  {showRatings ? "Esconder níveis" : `Dar nível aos jogadores (${rated}/${active.length})`}
+                </button>
+              )}
+              {showRatings && (balance === "level" || balance === "both") && (
+                <ul className="list inset ratings">
+                  {active.map((e) => {
+                    const v = prefs.ratings[keyOf(e.name)] ?? 0;
+                    return (
+                      <li key={e.id} className="row-item">
+                        <span className="grow inline">
+                          {e.gk && <GkBadge />} {e.name}
+                        </span>
+                        <span className="level" role="radiogroup" aria-label={`Nível de ${e.name}`}>
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <button key={n} type="button" role="radio" aria-checked={v === n} className={n <= v ? "on" : ""} onClick={() => setRating(e.name, v === n ? 0 : n)} aria-label={`${n}`}>
+                              ★
+                            </button>
+                          ))}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
           )}
 
           <button type="button" className="btn primary lg block" onClick={() => (method === "auto" ? runDraw(teamCount) : setMode("draft"))}>

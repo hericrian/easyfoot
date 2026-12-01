@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { DB, Match } from "../types";
-import { loadDB, requestPersistence, saveDB } from "../lib/store";
+import type { DB, Match, Prefs } from "../types";
+import { loadDB, prefsOf, requestPersistence, saveDB } from "../lib/store";
 
 type Toast = { id: number; text: string; leaving?: boolean };
 
@@ -8,6 +8,7 @@ type Ctx = {
   db: DB;
   setDb: (fn: (d: DB) => DB) => void;
   updateMatch: (id: string, fn: (m: Match) => Match) => void;
+  updatePrefs: (fn: (p: Prefs) => Prefs) => void;
   toast: (text: string) => void;
 };
 
@@ -40,11 +41,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const setDb = useCallback((fn: (d: DB) => DB) => setDbState((d) => fn(d)), []);
   const updateMatch = useCallback(
     (id: string, fn: (m: Match) => Match) =>
-      setDbState((d) => ({ ...d, matches: d.matches.map((m) => (m.id === id ? fn(m) : m)) })),
+      setDbState((d) => ({ ...d, matches: d.matches.map((m) => (m.id === id ? { ...fn(m), updatedAt: Date.now() } : m)) })),
+    [],
+  );
+  const updatePrefs = useCallback(
+    (fn: (p: Prefs) => Prefs) => setDbState((d) => ({ ...d, prefs: { ...fn(prefsOf(d)), updatedAt: Date.now() } })),
     [],
   );
 
-  const value = useMemo(() => ({ db, setDb, updateMatch, toast }), [db, setDb, updateMatch, toast]);
+  const value = useMemo(() => ({ db, setDb, updateMatch, updatePrefs, toast }), [db, setDb, updateMatch, updatePrefs, toast]);
 
   return (
     <StoreCtx.Provider value={value}>

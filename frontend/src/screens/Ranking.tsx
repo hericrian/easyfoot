@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { useStore } from "../app/store";
 import { useAccount } from "../app/account";
-import { computeRanking } from "../lib/ranking";
-import { validateDB } from "../lib/store";
+import { computeRanking, filterByPeriod, highlights, periodLabel, periodOptions, periodRange, type Period, type RankRow } from "../lib/ranking";
+import { prefsOf, validateDB, validatePrefs } from "../lib/store";
 import { Empty } from "../components/ui";
 import { IconDownload, IconTrophy } from "../components/icons";
-import { todayISO } from "../lib/util";
+import { GroupPanel } from "../components/GroupPanel";
+import { PlayerSheet } from "../components/PlayerSheet";
+import { nameKey, todayISO } from "../lib/util";
 import { groupBySlot } from "../lib/slots";
-import { fetchShared, hasUnsyncedGames, type SharedGame, type SharedGroup } from "../lib/cloud";
+import { addSharedAlias, aliasMap, fetchShared, hasUnsyncedGames, removeSharedAlias, type GroupInfo, type SharedData } from "../lib/cloud";
 import type { Match } from "../types";
 
 type Sort = "pct" | "wins" | "goals" | "assists" | "games";
@@ -16,26 +18,39 @@ type Source = "online" | "local";
 const chipStyle = { display: "inline-flex", alignItems: "center", textDecoration: "none" } as const;
 
 export function Ranking({ slot }: { slot?: string }) {
-  const { db, setDb, toast } = useStore();
+  const { db, setDb, updatePrefs, toast } = useStore();
   const { account, openAccount } = useAccount();
+  const prefs = prefsOf(db);
   const [sort, setSort] = useState<Sort>("pct");
   const [source, setSource] = useState<Source>("online");
-  const [shared, setShared] = useState<{ groups: SharedGroup[]; games: SharedGame[] } | null>(null);
+  const [period, setPeriod] = useState<Period>("all");
+  const [shared, setShared] = useState<SharedData | null>(null);
   const [sharedError, setSharedError] = useState(false);
+  const [reload, setReload] = useState(0);
+  const [player, setPlayer] = useState<RankRow | null>(null);
+  const [role, setRole] = useState<GroupInfo["role"]>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const selected = slot ? decodeURIComponent(slot) : null;
+  const online = source === "online" && !sharedError;
 
-  // Ranking compartilhado (banco D1): todos veem o mesmo, em qualquer aparelho
+  // Ranking compartilhado (banco D1): só o grupo e o período escolhidos vêm do servidor
   useEffect(() => {
+    if (source !== "online") return;
     let alive = true;
-    fetchShared()
-      .then((d) => alive && setShared(d))
+    fetchShared(selected ?? undefined, periodRange(period))
+      .then((d) => {
+        if (!alive) return;
+        setShared(d);
+        setSharedError(false);
+      })
       .catch(() => alive && setSharedError(true));
     return () => {
       alive = false;
     };
-  }, []);
-  const online = source === "online" && !sharedError;
+  }, [source, selected, period, reload]);
+
+  useEffect(() => setRole(null), [selected]);
+  const onRole = useCallback((r: GroupInfo["role"]) => setRole(r), []);
 
   // Mantém o horário escolhido visível na fileira de chips
   useEffect(() => {
@@ -47,23 +62,80 @@ export function Ranking({ slot }: { slot?: string }) {
   const localCurrent = slots.find((s) => s.key === selected) ?? null;
   const onlineCurrent = shared?.groups.find((g) => g.key === selected) ?? null;
 
+  const aliases = useMemo(() => (online ? aliasMap(shared?.aliases ?? [], onlineCurrent?.key) : prefs.aliases), [online, shared, onlineCurrent, prefs.aliases]);
+
   const scope: Match[] = useMemo(() => {
     if (online) {
       const games = (shared?.games ?? []).filter((g) => !onlineCurrent || g.grp === onlineCurrent.key);
       return [{ id: "shared", title: "", location: "", date: "", time: "", createdAt: 0, entries: [], teams: [], games }];
     }
-    return localCurrent ? localCurrent.matches : db.matches;
-  }, [online, shared, onlineCurrent, localCurrent, db.matches]);
+    return filterByPeriod(localCurrent ? localCurrent.matches : db.matches, period);
+  }, [online, shared, onlineCurrent, localCurrent, db.matches, period]);
 
-  const rows = useMemo(() => {
-    const r = computeRanking(scope);
-    if (sort === "pct") return r;
-    return [...r].sort((a, b) => b[sort] - a[sort] || b.pct - a.pct || a.name.localeCompare(b.name));
-  }, [scope, sort]);
+  const periods = useMemo(() => {
+    const times = online ? (shared?.games ?? []).map((g) => g.playedAt) : db.matches.flatMap((m) => m.games.map((g) => g.createdAt));
+    return periodOptions(times);
+  }, [online, shared, db.matches]);
+
+  const base = useMemo(() => computeRanking(scope, aliases), [scope, aliases]);
+  const rows = useMemo(() => (sort === "pct" ? base : [...base].sort((a, b) => b[sort] - a[sort] || b.pct - a.pct || a.name.localeCompare(b.name))), [base, sort]);
+  const top = useMemo(() => highlights(base), [base]);
 
   const totalGames = scope.reduce((n, m) => n + m.games.length, 0);
-  const label = online ? (onlineCurrent ? onlineCurrent.label : "Todas as peladas") : localCurrent ? localCurrent.label : "Partidas deste aparelho";
+  const where = online ? (onlineCurrent ? onlineCurrent.label : "Todas as peladas") : localCurrent ? localCurrent.label : "Partidas deste aparelho";
+  const label = period === "all" ? where : `${where} · ${periodLabel(period)}`;
   const unsynced = !account && hasUnsyncedGames(db.matches);
+
+  const canMerge = online ? !!onlineCurrent && !!role : true;
+  const mergeHint = online
+    ? !onlineCurrent
+      ? "Escolha um horário acima para juntar nomes no ranking dele."
+      : account
+        ? "Só quem é do grupo deste horário pode juntar nomes."
+        : "Entre com Google e use o código do grupo para juntar nomes."
+    : "";
+
+  const merge = async (aliasName: string, targetName: string) => {
+    if (online && onlineCurrent) {
+      try {
+        await addSharedAlias(onlineCurrent.key, aliasName, targetName);
+        setReload((n) => n + 1);
+        toast(`${aliasName} agora conta como ${targetName}.`);
+      } catch (err) {
+        toast((err as Error).message);
+      }
+      return;
+    }
+    const a = nameKey(aliasName);
+    const t = nameKey(targetName);
+    updatePrefs((p) => {
+      const next: Record<string, string> = {};
+      for (const [k, v] of Object.entries(p.aliases)) {
+        if (k === t) continue;
+        next[k] = nameKey(v) === a ? targetName : v;
+      }
+      next[a] = targetName;
+      return { ...p, aliases: next };
+    });
+    toast(`${aliasName} agora conta como ${targetName}.`);
+  };
+
+  const unmerge = async (aliasKey: string) => {
+    if (online && onlineCurrent) {
+      try {
+        await removeSharedAlias(onlineCurrent.key, aliasKey);
+        setReload((n) => n + 1);
+      } catch (err) {
+        toast((err as Error).message);
+      }
+      return;
+    }
+    updatePrefs((p) => {
+      const next = { ...p.aliases };
+      delete next[aliasKey];
+      return { ...p, aliases: next };
+    });
+  };
 
   const exportBackup = () => {
     try {
@@ -91,12 +163,25 @@ export function Ranking({ slot }: { slot?: string }) {
       if (!data) throw new Error("inválido");
       const known = new Set(db.matches.map((m) => m.id));
       const added = data.matches.filter((m) => !known.has(m.id));
-      setDb((d) => ({ ...d, matches: [...d.matches, ...added] }));
+      setDb((d) => {
+        if (!data.prefs) return { ...d, matches: [...d.matches, ...added] };
+        const cur = prefsOf(d);
+        const courts = [...cur.courts, ...data.prefs.courts.filter((c) => !cur.courts.some((x) => x.id === c.id))];
+        const prefs = validatePrefs({ courts, ratings: { ...data.prefs.ratings, ...cur.ratings }, aliases: { ...data.prefs.aliases, ...cur.aliases } });
+        return { ...d, matches: [...d.matches, ...added], prefs: { ...prefs, updatedAt: Date.now() } };
+      });
       toast(added.length ? `${added.length} partida(s) importada(s).` : "Nenhuma partida nova no arquivo.");
     } catch {
       toast("Arquivo de backup inválido.");
     }
   };
+
+  const highlightCards = [
+    top.scorer && ["Artilheiro", top.scorer, `${top.scorer.goals} gols`],
+    top.assister && ["Garçom", top.assister, `${top.assister.assists} assist.`],
+    top.best && ["Craque", top.best, `${Math.round(top.best.pct * 100)}% em ${top.best.games} jogos`],
+    top.iron && ["Mais presente", top.iron, `${top.iron.games} jogos`],
+  ].filter(Boolean) as [string, RankRow, string][];
 
   return (
     <section className="panel">
@@ -119,6 +204,7 @@ export function Ranking({ slot }: { slot?: string }) {
         </button>
       </div>
       {sharedError && <p className="hint warn">Sem conexão com o ranking online agora. Mostrando os jogos deste aparelho.</p>}
+      {shared?.truncated && online && <p className="hint">Muitos jogos neste período: mostrando os mais recentes. Escolha um horário ou uma temporada para ver tudo.</p>}
       {unsynced && (
         <div className="sync-hint">
           <span>Seus jogos ainda estão só neste aparelho. Entre com Google para eles entrarem no ranking online.</span>
@@ -158,15 +244,41 @@ export function Ranking({ slot }: { slot?: string }) {
         )
       )}
 
+      <label className="period-select">
+        <span>Temporada</span>
+        <select value={period} onChange={(e) => setPeriod(e.target.value)}>
+          {periods.map((p) => (
+            <option key={p} value={p}>
+              {periodLabel(p)}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      {online && onlineCurrent && <GroupPanel grp={onlineCurrent.key} onRole={onRole} />}
+
       {rows.length === 0 ? (
         <Empty icon={<IconTrophy size={40} />} title="Ranking vazio">
-          <p className="muted">{online && !shared ? "Carregando o ranking online…" : "Registre o resultado de um jogo e o ranking aparece aqui."}</p>
+          <p className="muted">
+            {online && !shared ? "Carregando o ranking online…" : period !== "all" ? "Nenhum jogo nesta temporada." : "Registre o resultado de um jogo e o ranking aparece aqui."}
+          </p>
           <a className="btn primary" href="#/nova">
             Criar partida
           </a>
         </Empty>
       ) : (
         <>
+          {highlightCards.length > 0 && (
+            <div className="highlights">
+              {highlightCards.map(([title, r, detail]) => (
+                <button key={title} type="button" className="highlight" onClick={() => setPlayer(r)}>
+                  <small>{title}</small>
+                  <strong>{r.name}</strong>
+                  <span>{detail}</span>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="segmented" role="tablist" aria-label="Ordenar por">
             {(
               [
@@ -176,9 +288,9 @@ export function Ranking({ slot }: { slot?: string }) {
                 ["assists", "Assist."],
                 ["games", "Jogos"],
               ] as [Sort, string][]
-            ).map(([k, label]) => (
+            ).map(([k, text]) => (
               <button key={k} type="button" role="tab" aria-selected={sort === k} onClick={() => setSort(k)}>
-                {label}
+                {text}
               </button>
             ))}
           </div>
@@ -215,11 +327,15 @@ export function Ranking({ slot }: { slot?: string }) {
               </thead>
               <tbody>
                 {rows.map((r, i) => (
-                  <tr key={r.key}>
+                  <tr key={r.key} className="tappable" onClick={() => setPlayer(r)}>
                     <td className="pos">
                       <span className={`pos-badge p${i + 1}`}>{i + 1}</span>
                     </td>
-                    <td className="left name">{r.name}</td>
+                    <td className="left name">
+                      <button type="button" className="link-btn" onClick={() => setPlayer(r)}>
+                        {r.name}
+                      </button>
+                    </td>
                     <td>{r.games}</td>
                     <td>{r.wins}</td>
                     <td>{r.draws}</td>
@@ -232,13 +348,27 @@ export function Ranking({ slot }: { slot?: string }) {
               </tbody>
             </table>
           </div>
-          <p className="hint">Aproveitamento = pontos ganhos (vitória 3, empate 1) ÷ pontos possíveis.</p>
+          <p className="hint">Aproveitamento = pontos ganhos (vitória 3, empate 1) ÷ pontos possíveis. Toque num jogador para ver o perfil.</p>
         </>
       )}
 
+      <PlayerSheet
+        row={player ? (base.find((r) => r.key === player.key) ?? player) : null}
+        rows={base}
+        matches={scope}
+        aliases={aliases}
+        canMerge={canMerge}
+        mergeHint={mergeHint}
+        onMerge={merge}
+        onUnmerge={unmerge}
+        onClose={() => setPlayer(null)}
+      />
+
       <div className="backup group">
         <h2 className="group-title">Backup</h2>
-        <p className="muted">As partidas ficam salvas neste aparelho; os jogos de quem está logado também vão para o ranking online. Exporte para guardar ou passar para outro celular.</p>
+        <p className="muted">
+          As partidas ficam salvas neste aparelho e, com login, na sua conta (aparecem em todos os seus aparelhos). Exporte um arquivo para guardar ou passar para outro celular sem login.
+        </p>
         <div className="row">
           <button type="button" className="btn" onClick={exportBackup} disabled={!db.matches.length}>
             <IconDownload size={18} /> Exportar backup

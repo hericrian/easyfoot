@@ -16,13 +16,19 @@ O EasyFoot transforma a lista da pelada que fica perdida no WhatsApp em uma part
 | **Lista** | Cola a lista do WhatsApp ou envia print(s). O parser entende numeração (`1.`, `2-`, `3)`), emojis, `✅`, `(pago)`, seções `Goleiros:` e `Reservas:` e o prefixo de exportação do WhatsApp. Ignora data, horário, links e avisos. |
 | **OCR** | Leitura de prints 100% no navegador com [tesseract.js](https://github.com/naptha/tesseract.js) (open source, sem API paga). Prints em modo escuro são invertidos automaticamente. O texto extraído aparece para revisão antes de virar lista. |
 | **Goleiros** | Detectados por 🧤, 🥅, `goleiro`, `gol`, `gk`, `(G)` ou pela seção `Goleiros:`. Tudo pode ser corrigido com um toque. |
-| **Sorteio** | Um goleiro por time, linha distribuída com diferença máxima de 1 jogador. Opcional: equilibrar pelo aproveitamento do ranking. |
+| **Sorteio** | Um goleiro por time, linha distribuída com diferença máxima de 1 jogador. Opcional: equilibrar pelo ranking, pelo **nível (1 a 5 estrelas)** dado pelo organizador ou pelos dois; depois, trocas entre times reduzem a diferença de força. |
 | **Draft** | Capitães escolhidos à mão ou sorteados, par ou ímpar (ou sorteio para 3+ times), ordem alternada ou serpentina, goleiros separados opcionalmente, desfazer escolha. |
 | **Ajustes** | Trocar jogador de time, renomear times e escolher cor do colete. |
 | **Ao vivo** | Cronômetro de 10, 15, 20, 30 min, 1 hora (padrão: o horário inteiro da quadra) ou tempo personalizado e limite de gols opcional, placar grande, gol com autor e assistência, desfazer, apito e vibração no fim do tempo, tela sempre acesa. O tempo vem do relógio do aparelho e não atrasa com a tela bloqueada. |
 | **Jogos** | Placar ao vivo ou lançado depois. Sugere o próximo confronto no esquema "ganhou fica". Classificação da noite por time. |
-| **Ranking** | Jogos, vitórias, empates, derrotas, gols, assistências e aproveitamento (V=3, E=1). **Online e compartilhado** (Cloudflare D1): todos veem o ranking geral e o de cada horário fixo + local (ex.: "Terça · 20h às 21h · Arena X"), em qualquer aparelho. Jogos de quem está logado são publicados automaticamente. |
-| **Conta Google** | Login com Google (Firebase Auth, projeto `easyfoot-app`), servido pelo próprio domínio. Necessário para publicar jogos no ranking e para avaliar. |
+| **Ranking** | Jogos, vitórias, empates, derrotas, gols, assistências e aproveitamento (V=3, E=1). **Online e compartilhado** (Cloudflare D1): ranking geral e de cada horário fixo + local (ex.: "Terça · 20h às 21h · Arena X"), em qualquer aparelho. **Temporadas** (ano, mês, 30 dias) e destaques: artilheiro, garçom, craque e mais presente. |
+| **Grupos** | Cada horário + local tem um organizador (quem publicou primeiro). Os demais entram com o **código do grupo** para publicar jogos. O organizador troca o código, remove membros e apaga jogos do grupo. |
+| **Perfil** | Toque no jogador: posição, aproveitamento, gols por jogo, últimos 5 resultados, dupla que mais vence e histórico. Dá para **juntar nomes repetidos** ("Joao" e "João P.") no mesmo jogador. |
+| **Link da partida** | Link público (`/#/p/<id>`) com lista, times, placar ao vivo e resultados. Quem abre pode **confirmar presença** sem login; as confirmações entram na lista sozinhas, com limite de vagas (excedentes viram reserva). |
+| **Quadras** | Cadastro com endereço (abre no mapa), valor do horário e chave Pix. Escolha a quadra ao criar a partida. |
+| **Pagamento** | Valor do horário dividido entre os confirmados, quem pagou (moeda ao lado do nome; "(pago)" na lista já marca), quanto falta e mensagem de cobrança com o Pix da quadra. |
+| **Imagem do resultado** | Card 1080×1350 com placar, gols e assistências, gerado no aparelho para mandar no grupo ou no status. |
+| **Conta Google** | Login com Google (Firebase Auth, projeto `easyfoot-app`), servido pelo próprio domínio. Necessário para publicar jogos no ranking, criar o link da partida e avaliar. Com login, **partidas e quadras ficam na conta** e aparecem em todos os seus aparelhos. |
 | **Notificações** | Web Push com o app fechado: hora de substituir, fim do tempo e lembrete da pelada (1 h e 15 min antes). Permissão pedida logo após o login. iPhone: só com o app instalado na tela inicial. |
 | **Avaliações** | Notas de 1 a 5 estrelas com comentário, públicas (estilo Google Maps): média, distribuição e lista, com nome e foto da conta Google. Uma avaliação por pessoa, editável. |
 | **Pix** | QR code para pagar o horário ou apoiar o desenvolvimento, com tela cheia e zoom, download e Pix copia e cola. |
@@ -33,36 +39,34 @@ O EasyFoot transforma a lista da pelada que fica perdida no WhatsApp em uma part
 ## Arquitetura
 
 ```text
-Cloudflare Pages (estático, CDN global)
-└── PWA React + TypeScript (Vite)
-    ├── parser da lista        src/lib/parser.ts
-    ├── OCR no navegador       src/lib/ocr.ts      (carregado sob demanda)
-    ├── sorteio / draft        src/lib/draw.ts
-    ├── ranking                src/lib/ranking.ts
-    └── persistência local     src/lib/store.ts    (localStorage + backup JSON)
+Cloudflare Pages
+├── PWA React + TypeScript (Vite)      frontend/src
+│   ├── regras puras e testadas        src/lib (parser, draw, ranking, sync, payments, publicLink…)
+│   └── persistência local             src/lib/store.ts (localStorage + backup JSON)
+└── Pages Functions + D1               frontend/functions/api, frontend/migrations
+    games · groups · aliases · matches · rsvp · sync · reviews · push
+Worker agendado easyfoot-push          frontend/worker (envia as notificações)
 ```
 
-**Dados:** as partidas ficam no aparelho (localStorage). No **Cloudflare D1** ficam o ranking compartilhado (`/api/games`), as avaliações (`/api/reviews`) e as inscrições/agendamentos de notificação (`/api/push/*`). O Worker `easyfoot-push` (`frontend/worker/`) roda a cada minuto e envia os avisos vencidos.
-
-**Por que as partidas não usam backend:** todo o MVP roda no aparelho do usuário. Isso dá custo zero, funcionamento offline, nenhuma credencial para proteger e nenhum dado pessoal trafegando. Cloudflare Pages não executa FastAPI, e o OCR em Python exigiria um servidor com CPU dedicada. No navegador, ele roda de graça no próprio celular.
-
-A pasta `backend/` (FastAPI) e `database/schema.sql` ficam como base para a V2 (login, grupos e ranking compartilhado). O caminho recomendado está em [docs/arquitetura.md](docs/arquitetura.md).
+O aparelho é a fonte da verdade: tudo funciona offline e sem conta. Com login, a nuvem replica as partidas entre aparelhos, publica jogos no ranking do grupo, serve o link público e recebe confirmações de presença. Detalhes em [docs/arquitetura.md](docs/arquitetura.md).
 
 ## Estrutura
 
 ```text
 easyfoot/
-├── frontend/              # PWA (o que vai para produção)
+├── frontend/
 │   ├── src/
-│   │   ├── app/           # estado global, rotas por hash, toasts
-│   │   ├── components/    # Stepper, Sheet (dialog), etc.
+│   │   ├── app/           # estado global, conta, rotas por hash, toasts
+│   │   ├── components/    # Sheet, Stepper, painel do grupo, perfil, link público…
 │   │   ├── lib/           # regras de negócio puras e testadas
-│   │   └── screens/       # Início, Nova partida, Partida (Lista/Times/Jogos), Ranking
+│   │   └── screens/       # Início, Nova partida, Partida, Ranking, Quadras, Link público, Avaliações
+│   ├── functions/api/     # Pages Functions (API)
+│   ├── server/            # utilitários das Functions (token Firebase, Web Push, D1)
+│   ├── migrations/        # SQL do D1
+│   ├── worker/            # Worker agendado das notificações
 │   ├── public/            # manifest, service worker, ícones, _headers (CSP)
-│   ├── tests/             # testes do parser, sorteio, draft e ranking
+│   ├── tests/             # Vitest (regras + API contra SQLite)
 │   └── brand/             # logo original em alta resolução
-├── backend/               # FastAPI (V2, não publicado)
-├── database/              # schema SQL (V2)
 └── docs/
 ```
 
@@ -72,8 +76,8 @@ easyfoot/
 cd frontend
 npm install
 npm run dev          # http://localhost:5173
-npm test             # testes (Vitest)
-npm run build        # typecheck + build de produção em dist/
+npm test             # testes (Vitest; os da API usam o SQLite embutido do Node 22+)
+npm run build        # typecheck (app + Functions) + build de produção em dist/
 npm run pages:dev    # simula o Cloudflare Pages localmente (com _headers/CSP)
 ```
 
@@ -117,7 +121,9 @@ UPDATE reviews SET hidden = 1 WHERE id = 123;  -- esconde uma avaliação
 - Avaliações: IP guardado apenas como hash (SHA-256 com sal), limite de 2 por dia, links bloqueados, campo-isca contra robôs e verificação de origem.
 - `frontend/public/_headers` aplica CSP restritiva, `X-Frame-Options: DENY`, `nosniff` e `Referrer-Policy`.
 - A CSP libera apenas `cdn.jsdelivr.net` e `tessdata.projectnaptha.com`, que servem o motor e o idioma do OCR.
-- Os dados ficam no `localStorage` do aparelho. O backup é um arquivo JSON local.
+- Ranking: só membros do grupo publicam; o código de convite só aparece para quem já é do grupo.
+- Link público: não inclui valores nem quem pagou. Confirmações sem login têm campo-isca, limite por IP (só hash), nomes únicos e cancelamento por token.
+- Os dados ficam no `localStorage` do aparelho; com login, também na conta (D1, separados por usuário). O backup é um arquivo JSON local.
 
 ## Roadmap
 
