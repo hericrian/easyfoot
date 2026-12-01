@@ -17,6 +17,15 @@ export type PublicMatch = {
 
 export type Rsvp = { id: string; name: string; gk: boolean; createdAt: number };
 
+/** Resultado de um sorteio (mesmo formato no servidor, no app e no link). */
+export type DrawResult = {
+  teams: { name: string; color: string; players: { name: string; gk: boolean }[] }[];
+  list: { name: string; gk: boolean; reserve: boolean }[];
+};
+
+/** Sorteio ao vivo pelo link: o resultado só existe depois de `revealAt`. */
+export type PublicDraw = { revealAt: number; teamCount: number; result: DrawResult | null };
+
 export type PublicMatchResponse = {
   match: PublicMatch;
   rsvps: Rsvp[];
@@ -24,4 +33,5 @@ export type PublicMatchResponse = {
   maxPlayers: number;
   updatedAt: number;
   serverNow: number;
+  draw: PublicDraw | null;
 };

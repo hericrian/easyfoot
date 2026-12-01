@@ -73,7 +73,13 @@ export function useStore(): Ctx {
 
 /** Rotas por hash — funcionam em qualquer host estático sem configuração. */
 export function useRoute(): string[] {
-  const read = () => (window.location.hash.replace(/^#\/?/, "") || "").split("/").filter(Boolean);
+  const read = () => {
+    const hash = window.location.hash.replace(/^#\/?/, "");
+    // Link público (/p/<id>): vale o caminho enquanto não houver rota no hash
+    const path = /^\/p\/([A-Za-z0-9-]{8,80})\/?$/.exec(window.location.pathname);
+    if (!hash && !window.location.hash && path) return ["p", path[1]];
+    return hash.split("/").filter(Boolean);
+  };
   const [route, setRoute] = useState(read);
   useEffect(() => {
     const on = () => {

@@ -50,3 +50,8 @@ export function chargeText(m: Match, court?: Court): string {
   lines.push("", SITE_URL);
   return lines.join("\n");
 }
+
+/** Abre o endereço da quadra no Google Maps. */
+export function mapsUrl(address: string): string {
+  return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
+}

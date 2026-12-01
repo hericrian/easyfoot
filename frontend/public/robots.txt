@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /__/
+Disallow: /p/
+
+Sitemap: https://easyfoot.pages.dev/sitemap.xml

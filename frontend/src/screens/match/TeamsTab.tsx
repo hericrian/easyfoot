@@ -1,13 +1,14 @@
-import { useMemo, useState } from "react";
+import { Suspense, lazy, useMemo, useState } from "react";
 import { go, useStore } from "../../app/store";
 import type { Entry, Match, Team } from "../../types";
 import { TEAM_COLORS, drawTeams, skillScores, suggestedTeamCount, type BalanceMode } from "../../lib/draw";
 import { resolvePlayer, strengthByKey } from "../../lib/ranking";
 import { prefsOf } from "../../lib/store";
+import { drawRecord, resultFromMatch } from "../../lib/liveDraw";
 import { shareText, teamsText, whatsappUrl } from "../../lib/share";
-import { Empty, GkBadge, Stepper, Swatch } from "../../components/ui";
+import { Empty, GkBadge, Loading, Stepper, Swatch } from "../../components/ui";
 import { IconList, IconShare, IconShuffle, IconWhistle } from "../../components/icons";
-import { Draft } from "./Draft";
+const Draft = lazy(() => import("./Draft").then((m) => ({ default: m.Draft })));
 
 type Mode = "setup" | "draft" | "view";
 
@@ -56,13 +57,18 @@ export function TeamsTab({ match }: { match: Match }) {
     const scores = skillScores(active, balance, strength, prefs.ratings, keyOf);
     const fresh = drawTeams(match.entries, count, scores);
     // Mantém nomes/cores que o usuário personalizou
-    setTeams(fresh.map((t, i) => (match.teams[i] ? { ...t, name: match.teams[i].name, color: match.teams[i].color } : t)));
+    const teams = fresh.map((t, i) => (match.teams[i] ? { ...t, name: match.teams[i].name, color: match.teams[i].color } : t));
+    // Registra o sorteio do dia (data, hora, lista e times) e mostra a animação na aba Sorteio
+    const record = drawRecord(resultFromMatch({ ...match, teams }), Date.now(), "local");
+    updateMatch(match.id, (m) => ({ ...m, teams, draws: [...(m.draws ?? []), record] }));
     setMode("view");
     setMoving(null);
+    go(`/partida/${match.id}/sorteio`);
   };
 
   if (mode === "draft") {
     return (
+      <Suspense fallback={<Loading />}>
       <Draft
         entries={active}
         teamCount={teamCount}
@@ -73,6 +79,7 @@ export function TeamsTab({ match }: { match: Match }) {
           toast("Draft concluído!");
         }}
       />
+      </Suspense>
     );
   }
 

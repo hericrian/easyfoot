@@ -18,13 +18,14 @@ O EasyFoot transforma a lista da pelada que fica perdida no WhatsApp em uma part
 | **Goleiros** | Detectados por 🧤, 🥅, `goleiro`, `gol`, `gk`, `(G)` ou pela seção `Goleiros:`. Tudo pode ser corrigido com um toque. |
 | **Sorteio** | Um goleiro por time, linha distribuída com diferença máxima de 1 jogador. Opcional: equilibrar pelo ranking, pelo **nível (1 a 5 estrelas)** dado pelo organizador ou pelos dois; depois, trocas entre times reduzem a diferença de força. |
 | **Draft** | Capitães escolhidos à mão ou sorteados, par ou ímpar (ou sorteio para 3+ times), ordem alternada ou serpentina, goleiros separados opcionalmente, desfazer escolha. |
+| **Sorteio do dia** | Aba "Sorteio" com data e hora do sorteio, lista completa (confirmados e reservas) e os times. **Ao vivo:** sorteie agora ou agende um horário; no link público todo mundo vê ao mesmo tempo o cilindro com os nomes girando e os times se formando (~10 s). O servidor só sorteia na hora, com a lista daquele momento (inclui quem confirmou pelo link). |
 | **Ajustes** | Trocar jogador de time, renomear times e escolher cor do colete. |
 | **Ao vivo** | Cronômetro de 10, 15, 20, 30 min, 1 hora (padrão: o horário inteiro da quadra) ou tempo personalizado e limite de gols opcional, placar grande, gol com autor e assistência, desfazer, apito e vibração no fim do tempo, tela sempre acesa. O tempo vem do relógio do aparelho e não atrasa com a tela bloqueada. |
 | **Jogos** | Placar ao vivo ou lançado depois. Sugere o próximo confronto no esquema "ganhou fica". Classificação da noite por time. |
-| **Ranking** | Jogos, vitórias, empates, derrotas, gols, assistências e aproveitamento (V=3, E=1). **Online e compartilhado** (Cloudflare D1): ranking geral e de cada horário fixo + local (ex.: "Terça · 20h às 21h · Arena X"), em qualquer aparelho. **Temporadas** (ano, mês, 30 dias) e destaques: artilheiro, garçom, craque e mais presente. |
+| **Ranking** | Um ranking geral: jogos publicados por todos (Cloudflare D1) + jogos deste aparelho ainda não publicados, sem duplicar. Filtro por horário fixo + local (ex.: "Terça · 20h às 21h · Arena X"), **temporadas** (ano, mês, 30 dias) e destaques: artilheiro, garçom, craque e mais presente. |
 | **Grupos** | Cada horário + local tem um organizador (quem publicou primeiro). Os demais entram com o **código do grupo** para publicar jogos. O organizador troca o código, remove membros e apaga jogos do grupo. |
 | **Perfil** | Toque no jogador: posição, aproveitamento, gols por jogo, últimos 5 resultados, dupla que mais vence e histórico. Dá para **juntar nomes repetidos** ("Joao" e "João P.") no mesmo jogador. |
-| **Link da partida** | Link público (`/#/p/<id>`) com lista, times, placar ao vivo e resultados. Quem abre pode **confirmar presença** sem login; as confirmações entram na lista sozinhas, com limite de vagas (excedentes viram reserva). |
+| **Link da partida** | Link público (`/p/<id>`, com prévia de título e placar no WhatsApp) com lista, times, placar ao vivo e resultados. Quem abre pode **confirmar presença** sem login; as confirmações entram na lista sozinhas, com limite de vagas (excedentes viram reserva). |
 | **Quadras** | Cadastro com endereço (abre no mapa), valor do horário e chave Pix. Escolha a quadra ao criar a partida. |
 | **Pagamento** | Valor do horário dividido entre os confirmados, quem pagou (moeda ao lado do nome; "(pago)" na lista já marca), quanto falta e mensagem de cobrança com o Pix da quadra. |
 | **Imagem do resultado** | Card 1080×1350 com placar, gols e assistências, gerado no aparelho para mandar no grupo ou no status. |
@@ -119,7 +120,9 @@ UPDATE reviews SET hidden = 1 WHERE id = 123;  -- esconde uma avaliação
 
 - Sem segredos no código: tokens do Cloudflare só existem como segredos do GitHub Actions.
 - Avaliações: IP guardado apenas como hash (SHA-256 com sal), limite de 2 por dia, links bloqueados, campo-isca contra robôs e verificação de origem.
-- `frontend/public/_headers` aplica CSP restritiva, `X-Frame-Options: DENY`, `nosniff` e `Referrer-Policy`.
+- `frontend/public/_headers` aplica CSP restritiva, `X-Frame-Options: SAMEORIGIN`, `nosniff` e `Referrer-Policy`.
+- Endereços e arquivos inexistentes respondem 404 (`public/404.html`); depois de um deploy, o app se recarrega sozinho se um arquivo antigo sumir.
+- Código de grupo: até 10 tentativas por hora por conta. Erros do app são relatados em `/api/errors` (sem dados pessoais, apagados em 30 dias): `SELECT * FROM client_errors ORDER BY id DESC LIMIT 50;`
 - A CSP libera apenas `cdn.jsdelivr.net` e `tessdata.projectnaptha.com`, que servem o motor e o idioma do OCR.
 - Ranking: só membros do grupo publicam; o código de convite só aparece para quem já é do grupo.
 - Link público: não inclui valores nem quem pagou. Confirmações sem login têm campo-isca, limite por IP (só hash), nomes únicos e cancelamento por token.

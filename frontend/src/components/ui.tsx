@@ -88,3 +88,13 @@ export function GkBadge() {
     </span>
   );
 }
+
+/** Esqueleto enquanto uma tela carregada sob demanda chega. */
+export function Loading() {
+  return (
+    <section className="panel" aria-busy="true" aria-label="Carregando">
+      <div className="skeleton" />
+      <div className="skeleton short" />
+    </section>
+  );
+}
